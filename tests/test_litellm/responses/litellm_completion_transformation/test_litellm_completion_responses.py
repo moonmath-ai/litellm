@@ -2256,12 +2256,20 @@ class TestStreamingIDConsistency:
         )
         iterator.litellm_model_response = complete_response
 
+        initial_events = [
+            iterator.create_response_created_event(),
+            iterator.create_response_in_progress_event(),
+            iterator.create_output_item_added_event(),
+            iterator.create_content_part_added_event(),
+        ]
+
         # Create done events
         text_done_event = iterator.create_output_text_done_event(complete_response)
         content_done_event = iterator.create_output_content_part_done_event(
             complete_response
         )
         item_done_event = iterator.create_output_item_done_event(complete_response)
+        completed_event = iterator._emit_response_completed_event(complete_response)
 
         # Extract IDs
         text_done_id = getattr(text_done_event, "item_id", None)
@@ -2281,6 +2289,22 @@ class TestStreamingIDConsistency:
         # Verify it matches the cached ID
         assert iterator._cached_item_id is not None
         assert iterator._cached_item_id == text_done_id
+        assert completed_event is not None
+
+        stream_events = [
+            *initial_events,
+            text_done_event,
+            content_done_event,
+            item_done_event,
+            completed_event,
+        ]
+        serialized_events = [event.model_dump(exclude_none=True) for event in stream_events]
+        assert [event["sequence_number"] for event in serialized_events] == list(
+            range(1, len(stream_events) + 1)
+        )
+        assert serialized_events[-1]["response"]["text"] == {
+            "format": {"type": "text"}
+        }
 
     def test_parallel_tool_calls_merged_into_single_assistant_message(self):
         """
